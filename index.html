@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gia Thông: The Punishment</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        
+        /* UI Lớp phủ */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            color: white;
+            pointer-events: none;
+            user-select: none;
+        }
+        #score-board {
+            font-size: 40px;
+            font-weight: 900;
+            color: #ff3b3b;
+            text-shadow: 0 0 10px rgba(255,0,0,0.8);
+        }
+        #sub-text { font-size: 16px; color: #ccc; margin-top: 5px; }
+
+        /* Nhãn tên trên đầu */
+        .name-tag {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 14px;
+            font-weight: bold;
+            pointer-events: none;
+            border: 1px solid rgba(255,255,255,0.3);
+            transform: translate(-50%, -100%);
+        }
+
+        /* Màn hình thắng */
+        #win-screen {
+            display: none;
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            z-index: 10;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: gold;
+        }
+        #win-screen h1 { font-size: 60px; margin: 0 0 20px 0; text-transform: uppercase; }
+        button {
+            padding: 15px 40px;
+            font-size: 20px;
+            background: #ff3b3b;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+        button:hover { transform: scale(1.1); background: #ff1f1f; }
+        
+        /* Hướng dẫn click */
+        #tutorial {
+            position: absolute;
+            bottom: 50px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            animation: pulse 1.5s infinite;
+            pointer-events: none;
+            font-size: 18px;
+        }
+        @keyframes pulse { 0% {opacity:0.5;} 50% {opacity:1;} 100% {opacity:0.5;} }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="score-board">0 / 36</div>
+        <div id="sub-text">MỤC TIÊU: TRỪNG PHẠT</div>
+    </div>
+    
+    <div id="name-tag-gt" class="name-tag">Gia Thông</div>
+    <div id="tutorial">CLICK ĐỂ QUẤT!</div>
+
+    <div id="win-screen">
+        <h1>HOÀN THÀNH!</h1>
+        <p style="color:white; font-size: 20px; margin-bottom: 30px">Gia Thông đã nhận đủ bài học.</p>
+        <button onclick="location.reload()">Hành hạ lại</button>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+
+        // --- CẤU HÌNH ÂM THANH (Web Audio API) ---
+        // Tao dùng cái này để tạo tiếng động mà không cần file mp3
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playWhipSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            const noise = audioCtx.createBufferSource();
+            
+            // Tạo tiếng ồn trắng (tiếng gió rít/va đập)
+            const bufferSize = audioCtx.sampleRate * 0.5; // 0.5 giây
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+
+            noise.buffer = buffer;
+            
+            // Bộ lọc để làm tiếng roi sắc hơn
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = "highpass";
+            filter.frequency.value = 1000;
+
+            noise.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            // Hiệu ứng volume: To -> Nhỏ dần thật nhanh
+            gain.gain.setValueAtTime(0.8, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+
+            noise.start();
+            noise.stop(audioCtx.currentTime + 0.2);
+        }
+
+        // --- 1. SCENE SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x202025); // Màu nền tối điện ảnh
+        scene.fog = new THREE.Fog(0x202025, 5, 20);
+
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 2.5, 6);
+        camera.lookAt(0, 0.8, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- 2. ÁNH SÁNG ---
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dirLight.position.set(3, 8, 5);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        scene.add(dirLight);
+
+        // --- 3. SÀN ĐẤU ---
+        const floorGeo = new THREE.CircleGeometry(6, 32);
+        const floorMat = new THREE.MeshStandardMaterial({ 
+            color: 0x333333, 
+            roughness: 0.8,
+            metalness: 0.2 
+        });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+        
+        // Đèn spotlight chiếu vào trung tâm cho kịch tính
+        const spotLight = new THREE.SpotLight(0xffffff, 0.8);
+        spotLight.position.set(0, 8, 0);
+        spotLight.angle = Math.PI / 6;
+        spotLight.penumbra = 0.3;
+        spotLight.castShadow = true;
+        scene.add(spotLight);
+
+        // --- 4. HÀM TẠO NHÂN VẬT ---
+        function createCharacter(xPos, colorSkin, isGiaThong) {
+            const group = new THREE.Group();
+
+            // Chất liệu da
+            const skinMat = new THREE.MeshStandardMaterial({ color: colorSkin, roughness: 0.5 });
+            const clothesMat = new THREE.MeshStandardMaterial({ color: isGiaThong ? 0x222222 : 0xffffff }); // Áo đen / Áo trắng
+
+            // Chân trái
+            const legL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.8, 0.3), new THREE.MeshStandardMaterial({color: 0x1a1a1a}));
+            legL.position.set(-0.2, 0.4, 0);
+            legL.castShadow = true;
+            group.add(legL);
+
+            // Chân phải
+            const legR = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.8, 0.3), new THREE.MeshStandardMaterial({color: 0x1a1a1a}));
+            legR.position.set(0.2, 0.4, 0);
+            legR.castShadow = true;
+            group.add(legR);
+
+            // Thân
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.4), clothesMat);
+            body.position.y = 1.25;
+            body.castShadow = true;
+            group.add(body);
+
+            // Đầu
+            const headGeo = new THREE.BoxGeometry(0.45, 0.5, 0.45);
+            const head = new THREE.Mesh(headGeo, skinMat);
+            head.position.y = 2.0;
+            head.castShadow = true;
+            group.add(head);
+
+            // Tóc Gia Thông (7/3)
+            if (isGiaThong) {
+                const hairMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+                
+                // Phần mái 7 (Dày hơn, cao hơn)
+                const hair7 = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.2, 0.5), hairMat);
+                hair7.position.set(-0.08, 2.3, 0);
+                group.add(hair7);
+
+                // Phần mái 3 (Mỏng hơn)
+                const hair3 = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 0.5), hairMat);
+                hair3.position.set(0.18, 2.26, 0);
+                group.add(hair3);
+            }
+
+            group.position.x = xPos;
+            scene.add(group);
+            return { group, head, body };
+        }
+
+        // Tạo Gia Thông (Trái) - Da đen (Nâu đậm)
+        const charGT = createCharacter(-1.2, 0x5c3a21, true);
+        charGT.group.rotation.y = Math.PI / 8; // Xoay nhẹ nhìn về phía đối thủ
+
+        // Tạo Người cầm roi (Phải) - Da trắng
+        const charWhip = createCharacter(1.2, 0xffdbac, false);
+        charWhip.group.rotation.y = -Math.PI / 8;
+
+        // --- 5. TẠO ROI & TAY CẦM ---
+        const armPivot = new THREE.Group();
+        armPivot.position.set(-0.35, 1.6, 0); // Gắn vào vai nhân vật phải
+        charWhip.group.add(armPivot);
+
+        // Cánh tay
+        const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.6, 0.12), new THREE.MeshStandardMaterial({ color: 0xffdbac }));
+        armMesh.position.y = -0.3; // Pivot ở vai, tay chĩa xuống
+        armPivot.add(armMesh);
+
+        // Cán roi
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.4), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+        handle.rotation.x = Math.PI / 2;
+        handle.position.set(0, -0.6, 0.1); // Nắm trong tay
+        armPivot.add(handle);
+
+        // Dây roi (Cong cong cho đẹp)
+        const whipCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0, -0.2, 1),
+            new THREE.Vector3(0, -0.5, 2.5)
+        ]);
+        const whipGeo = new THREE.TubeGeometry(whipCurve, 10, 0.03, 8, false);
+        const whipMat = new THREE.MeshStandardMaterial({ color: 0x8b0000 }); // Màu đỏ thẫm
+        const whip = new THREE.Mesh(whipGeo, whipMat);
+        whip.position.set(0, -0.6, 0.3); // Nối từ cán roi
+        whip.rotation.x = -0.2;
+        armPivot.add(whip);
+
+        // Tư thế nghỉ ban đầu của tay
+        armPivot.rotation.z = Math.PI / 4; 
+        armPivot.rotation.x = -0.5;
+
+        // --- 6. HỆ THỐNG PARTICLE (Máu/Lửa khi đánh trúng) ---
+        const particles = [];
+        const particleGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+        const particleMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+
+        function createExplosion(pos) {
+            for(let i=0; i<8; i++) {
+                const p = new THREE.Mesh(particleGeo, particleMat);
+                p.position.copy(pos);
+                // Random hướng bay
+                p.userData.velocity = new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.3,
+                    (Math.random() - 0.5) * 0.3 + 0.2, // Bay lên
+                    (Math.random() - 0.5) * 0.3
+                );
+                scene.add(p);
+                particles.push(p);
+            }
+        }
+
+        // --- 7. LOGIC GAME ---
+        let score = 0;
+        let maxScore = 36;
+        let isWhipping = false;
+        let isGameOver = false;
+
+        function animateWhip() {
+            if (isWhipping || isGameOver) return;
+            isWhipping = true;
+
+            // Animation sequence
+            let startTime = null;
+            const duration = 300; // ms
+
+            function loop(timestamp) {
+                if (!startTime) startTime = timestamp;
+                const progress = (timestamp - startTime) / duration;
+
+                if (progress < 1) {
+                    // Phase 1: Giơ lên (0 -> 0.3)
+                    if (progress < 0.3) {
+                        armPivot.rotation.z = Math.PI / 4 + (progress * 3); // Giơ cao ra sau
+                        armPivot.rotation.y = -0.5 * (progress * 3);
+                    } 
+                    // Phase 2: Quất mạnh xuống (0.3 -> 0.5)
+                    else if (progress < 0.6) {
+                        // Tính toán nội suy cú đánh
+                        const strikeProg = (progress - 0.3) / 0.3; 
+                        armPivot.rotation.z = 2.5 - (strikeProg * 4.0); // Vụt xuống
+                        armPivot.rotation.y = 0;
+                    }
+                    // Phase 3: Hồi phục (0.6 -> 1)
+                    else {
+                        const recoverProg = (progress - 0.6) / 0.4;
+                        armPivot.rotation.z = -1.5 + (recoverProg * (Math.PI/4 + 1.5));
+                    }
+
+                    // TRIGGER HIT (Tại thời điểm roi xuống thấp nhất - khoảng 50% animation)
+                    if (progress > 0.45 && progress < 0.55 && !hitTriggered) {
+                        hitTriggered = true;
+                        playWhipSound();
+                        
+                        // Rung Gia Thông
+                        gtShake = 1.0;
+                        
+                        // Chớp đỏ người Gia Thông
+                        charGT.head.material.emissive.setHex(0xff0000);
+                        setTimeout(() => charGT.head.material.emissive.setHex(0x000000), 100);
+
+                        // Tạo hạt nổ
+                        const hitPos = charGT.head.position.clone();
+                        hitPos.x += -1.2; // Offset world pos
+                        hitPos.y += 0.5;
+                        createExplosion(hitPos);
+
+                        // Update Score
+                        score++;
+                        document.getElementById('score-board').innerText = score + " / " + maxScore;
+                        
+                        if (score >= maxScore) {
+                            setTimeout(() => {
+                                isGameOver = true;
+                                document.getElementById('win-screen').style.display = 'flex';
+                                document.getElementById('ui-layer').style.display = 'none';
+                            }, 500);
+                        }
+                    }
+
+                    requestAnimationFrame(loop);
+                } else {
+                    isWhipping = false;
+                    hitTriggered = false;
+                    armPivot.rotation.z = Math.PI / 4; // Reset chuẩn
+                }
+            }
+            
+            let hitTriggered = false;
+            requestAnimationFrame(loop);
+        }
+
+        // Event Listeners
+        window.addEventListener('mousedown', animateWhip);
+        window.addEventListener('touchstart', (e) => { e.preventDefault(); animateWhip(); }, {passive: false});
+
+        // --- 8. RENDER LOOP ---
+        let gtShake = 0;
+        const gtLabel = document.getElementById('name-tag-gt');
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Xử lý hiệu ứng rung khi bị đánh
+            if (gtShake > 0) {
+                charGT.group.position.x = -1.2 + (Math.random() - 0.5) * 0.1 * gtShake;
+                charGT.group.rotation.z = (Math.random() - 0.5) * 0.2 * gtShake;
+                gtShake -= 0.05;
+            } else {
+                charGT.group.position.x = -1.2;
+                charGT.group.rotation.z = 0;
+            }
+
+            // Xử lý hạt bay (Particles)
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.position.add(p.userData.velocity);
+                p.userData.velocity.y -= 0.01; // Trọng lực
+                p.scale.multiplyScalar(0.9); // Nhỏ dần
+                if (p.scale.x < 0.01) {
+                    scene.remove(p);
+                    particles.splice(i, 1);
+                }
+            }
+
+            // Cập nhật vị trí nhãn tên
+            const headPos = new THREE.Vector3();
+            charGT.head.getWorldPosition(headPos);
+            headPos.y += 0.4;
+            headPos.project(camera);
+            const x = (headPos.x * .5 + .5) * window.innerWidth;
+            const y = (-(headPos.y * .5) + .5) * window.innerHeight;
+            gtLabel.style.left = `${x}px`;
+            gtLabel.style.top = `${y}px`;
+
+            renderer.render(scene, camera);
+        }
+
+        // Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
